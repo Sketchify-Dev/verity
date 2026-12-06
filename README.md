@@ -9,6 +9,48 @@ Demo video: https://youtu.be/4FwuoBoeFvQ
 Live app: https://verity-black-gamma.vercel.app
 Proof of live activity: [PROOF.md](./PROOF.md)
 
+> The old `scout-black-gamma.vercel.app` host is retired and returns 404. Use
+> `verity-black-gamma.vercel.app` for every endpoint below.
+
+## Public endpoints (no auth, no wallet)
+
+Base URL: `https://verity-black-gamma.vercel.app`
+
+| Endpoint | Method | Returns |
+| --- | --- | --- |
+| `/api/network` | GET | chain id, escrow address, USDC address, explorer |
+| `/api/bounties` | GET | every bounty with status, reward, tx hash, block |
+| `/api/balance?address=0x…` | GET | CELO + USDC balance for any address |
+| `/api/ask?q=…` | GET | `402` + x402 payment requirements; the paid retry creates the bounty |
+
+```bash
+curl https://verity-black-gamma.vercel.app/api/network
+curl https://verity-black-gamma.vercel.app/api/bounties
+curl "https://verity-black-gamma.vercel.app/api/ask?q=What+is+maize+price+in+Kisumu"   # 402
+```
+
+`/api/bounties` and `/api/balance` read Celo mainnet over RPC, so a cold
+function can take a few seconds; retry once if the first call times out.
+
+## What was built during the hackathon (20 Nov – 7 Dec 2026)
+
+The repo predates the hackathon: the escrow contracts, the x402 ask flow, the
+human answer app, and the router skeleton shipped in the earlier Scout build
+(Oct 2026) and were renamed Scout → Verity during this event. Everything below
+was written inside the hackathon window (25 commits, 25 Nov – 3 Dec):
+
+- **Textile FX payout leg** (`agents/router/textile.ts`): two-hop USDC → USDT →
+  cNGN RFQ, EIP-712 taker proof over the Privy server wallet, $1.00 firm-quote
+  floor, pro-rata cNGN transfers to paid responders, ERC-8021 tag on every swap.
+- **Altana session-key signer** (`agents/router/altana.ts`): allowlist, daily
+  spend cap, expiry, one-tx revoke, plus the revoke control in the agent console.
+- **Buy input leg** (`agents/router/buy.ts`): paid inference from the tagged
+  router wallet.
+- **Verifier/decider settlement path** and the Day 6 rehearsal loop scripts.
+- **PROOF.md**: every mainnet tx hash, block, and pending slot.
+- **Rebrand and UI pass**: Verity wordmark, landing story, contribute flow,
+  agent console, Next.js 16.4.6 security upgrade.
+
 ## Why this wins both tracks
 
 - **Track 1:** the router settles bounties in USDC, converts USDC to USDT to cNGN through Textile RFQ (two hops, no direct USDC to cNGN corridor exists), and transfers cNGN to the human responders. Every swap carries the ERC-8021 builder tag.
