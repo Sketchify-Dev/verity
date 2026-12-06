@@ -1,5 +1,8 @@
 # Verified Verity
 
+[![ci](https://github.com/Sketchify-Dev/verity/actions/workflows/ci.yml/badge.svg)](https://github.com/Sketchify-Dev/verity/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 > An agent that buys verified human answers over x402 and pays out in local stablecoin over Textile FX, from a spend-capped Altana session wallet.
 
 Built for Celo's **Agents Open for Business** hackathon (Nov 20 to Dec 7, 2026).
@@ -32,12 +35,12 @@ curl "https://verity-black-gamma.vercel.app/api/ask?q=What+is+maize+price+in+Kis
 `/api/bounties` and `/api/balance` read Celo mainnet over RPC, so a cold
 function can take a few seconds; retry once if the first call times out.
 
-## What was built during the hackathon (20 Nov – 7 Dec 2026)
+## What was built during the hackathon (20 Nov to 7 Dec 2026)
 
 The repo predates the hackathon: the escrow contracts, the x402 ask flow, the
 human answer app, and the router skeleton shipped in the earlier Scout build
 (Oct 2026) and were renamed Scout → Verity during this event. Everything below
-was written inside the hackathon window (25 commits, 25 Nov – 3 Dec):
+was written inside the hackathon window (25 commits, 25 Nov to 3 Dec):
 
 - **Textile FX payout leg** (`agents/router/textile.ts`): two-hop USDC → USDT →
   cNGN RFQ, EIP-712 taker proof over the Privy server wallet, $1.00 firm-quote
@@ -51,7 +54,7 @@ was written inside the hackathon window (25 commits, 25 Nov – 3 Dec):
 - **Rebrand and UI pass**: Verity wordmark, landing story, contribute flow,
   agent console, Next.js 16.4.6 security upgrade.
 
-## Why this wins both tracks
+## Track fit
 
 - **Track 1:** the router settles bounties in USDC, converts USDC to USDT to cNGN through Textile RFQ (two hops, no direct USDC to cNGN corridor exists), and transfers cNGN to the human responders. Every swap carries the ERC-8021 builder tag.
 - **Track 4:** the router acts through an Altana session key with a contract allowlist, a daily spend cap, and an expiry, revocable in one transaction. The admin key never touches live traffic.

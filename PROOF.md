@@ -47,6 +47,26 @@ Question: "What is the current price of maize in Kisumu?"
 
 Post-run balances: router holds 1.219465 USDC and ~0.017 CELO.
 
+## Day 6 rehearsal loop, bounty 16 (COMPLETE on mainnet, 2026-12-06)
+
+Second full loop, same pipeline, run to confirm the path is repeatable and to
+add onchain activity. Same caveat: rehearsal respondents are router-funded
+throwaways, so this is pipeline proof, not independent-user activity.
+
+Question: "What is the current price of maize in Kisumu?"
+
+| Step | Result |
+|---|---|
+| Bounty created (router self-funded $0.05, 2 x $0.025, 24h deadline) | 0x72e887c88b369e35f82a20aadc21c261028dc27afd6dfd2a788981352d84c497 (block 84616897) |
+| Answer 1, "85 KES" from 0x9Fa0A6E1F031609b7d97C3b7262a550b9C5CC82e | 0x7dd1116d29f3de883f023c20459c313543210f1e0f662bbae3d5458c89fcbb5e (block 84617410) |
+| Answer 2, "85 KES" from 0x07DDB5E553Ccdf30187Ff67a05cE0297Aae6E367 | 0x7251c4f17a1d3339a6508bd7cb2c8a29b3077b724b69f2d1f699b77ed8f70afe (block 84617414) |
+| Verify + settle (StubDecider consensus 2/2, confidence 10000, tagged) | 0x804bef61b41fc3245cf8191eb82cf7440760a0e823a50845eb27d640205bfd2e (block 84617468, success) |
+| USDC escrow payout to respondent A | 0.025 USDC, confirmed by balance read (0.05 total) |
+| USDC escrow payout to respondent B | 0.025 USDC, confirmed by balance read (0.05 total) |
+| Textile two-hop conversion | PENDING, correctly deferred: $0.05 batch below $1.00 firm-quote floor, settlement stands |
+
+Post-run balances: router holds 0.167465 USDC and 1.416413 CELO.
+
 ## Track 1: Textile two-hop corridor evidence (live probes, 2026-11-30)
 
 - No direct USDC to cNGN corridor on 42220 (`corridor_unavailable`). Path is
