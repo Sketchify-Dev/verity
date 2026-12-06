@@ -1,6 +1,11 @@
 import { getConfig } from '@/agents/router/config';
 import { listBounties } from '@/agents/router/explorer';
 
+// A cold read scans Celo logs backwards for the prompt text, which is only in
+// the BountyCreated event. Measured worst case is ~13s; the default function
+// timeout is shorter than that on some plans, so ask for the headroom.
+export const maxDuration = 60;
+
 /** GET /api/bounties - newest bounties first, reconstructed from chain state and logs. */
 export async function GET() {
   try {

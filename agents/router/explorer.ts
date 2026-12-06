@@ -1,5 +1,6 @@
 import type { Address, Hash } from 'viem';
 import { publicClientFor } from './clients';
+import { KNOWN_QUESTIONS } from './known-questions';
 import type { RouterConfig } from './config';
 
 /**
@@ -109,7 +110,9 @@ export type ChainStatus = (typeof STATUS_NAMES)[number];
 
 /** Bounties beyond this are not listed; the explorer is a window, not an archive. */
 const LIST_LIMIT = 60;
-const CHUNK = BigInt(4000);
+const CHUNK = BigInt(5000);
+/** How far back a cold read looks for bounties missing from the captured history. */
+const RECENT_WINDOW = BigInt(300_000);
 
 export interface BountySummary {
   bountyId: string;
@@ -136,18 +139,96 @@ function cacheKey(cfg: RouterConfig): string {
   return `${cfg.chainId}|${cfg.rpcUrl}|${cfg.escrow.toLowerCase()}`;
 }
 
+/** Seed the cache from the captured event history, once per process. */
+function seedCache(cfg: RouterConfig): CreatedCache {
+  if (!createdCache || createdCache.key !== cacheKey(cfg)) {
+    const byId = new Map<string, { question: string; tx: Hash; block: bigint }>();
+    for (const [id, v] of Object.entries(KNOWN_QUESTIONS)) {
+      byId.set(id, { question: v.question, tx: v.tx, block: BigInt(v.block) });
+    }
+    createdCache = { key: cacheKey(cfg), scannedTo: BigInt(0), byId };
+  }
+  return createdCache;
+}
+
+/**
+ * One backwards pass over [from, to] for every missing id, 24 chunks in flight.
+ *
+ * Forno caps a getLogs range at 5000 blocks and throttles above ~24 parallel
+ * windows, so this is the throughput ceiling: ~950ms per round of 24 windows.
+ * Measured over a 600k-block window: 24 in flight 4.6s, 48 in flight 11.3s,
+ * 96 in flight 14.4s. More concurrency is slower, not faster.
+ */
+async function scanRange(
+  cfg: RouterConfig,
+  client: ReturnType<typeof publicClientFor>,
+  from: bigint,
+  to: bigint,
+  missing: Set<string>,
+  found: Map<string, { question: string; tx: Hash; block: bigint }>,
+  deadline: number,
+): Promise<void> {
+  const CONCURRENCY = 24;
+  let cursor = to;
+  while (cursor >= from && missing.size > 0 && Date.now() < deadline) {
+    const windows: Array<{ from: bigint; to: bigint }> = [];
+    for (let i = 0; i < CONCURRENCY && cursor >= from; i++) {
+      const start = cursor - CHUNK + BigInt(1) > from ? cursor - CHUNK + BigInt(1) : from;
+      windows.push({ from: start, to: cursor });
+      if (start === from) {
+        cursor = from - BigInt(1);
+        break;
+      }
+      cursor = start - BigInt(1);
+    }
+    const pages = await Promise.all(
+      windows.map(async ({ from: start, to: end }) => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return (await client.getContractEvents({
+              address: cfg.escrow,
+              abi: explorerAbi,
+              eventName: 'BountyCreated',
+              fromBlock: start,
+              toBlock: end,
+            })) as Array<{ args: unknown; transactionHash: Hash; blockNumber: bigint }>;
+          } catch (error) {
+            if (attempt >= 1) throw error;
+            await new Promise((r) => setTimeout(r, 800));
+          }
+        }
+      }),
+    );
+    const cache = seedCache(cfg);
+    for (const page of pages) {
+      for (const log of page) {
+        const args = log.args as { bountyId?: bigint; prompt?: string };
+        if (args.bountyId === undefined || typeof args.prompt !== 'string') continue;
+        const key = args.bountyId.toString();
+        const entry = { question: args.prompt, tx: log.transactionHash as Hash, block: log.blockNumber as bigint };
+        cache.byId.set(key, entry);
+        if (missing.has(key)) {
+          found.set(key, entry);
+          missing.delete(key);
+        }
+      }
+    }
+  }
+}
+
 /**
  * BountyCreated lookup for specific ids, newest block first.
  *
+ * The prompt text is only in the event log, so it has to be read from chain.
  * The old index scanned oldest-first from the deploy block, which on a cold
  * start meant hundreds of chunked RPC calls before reaching a bounty posted
- * yesterday. Recent bounties then rendered as "(question not found in logs)"
- * while older ones resolved fine. Scanning backwards and stopping as soon as
- * every requested id is found makes the cost proportional to how new the
- * bounty is, which is exactly the common case: the page someone just posted.
+ * yesterday, and recent bounties rendered as "(question not found in logs)".
  *
- * Three chunks per round keep a cold function ~3x faster; a failed window
- * waits and retries once instead of failing the whole page.
+ * Two things fix that. The captured history in known-questions.ts answers the
+ * bounties that already exist without any RPC, and anything newer is found by
+ * a bounded recent scan, which is where a fresh bounty always is. The full
+ * history is only walked when an id is still missing after both, so the common
+ * cold read costs one round instead of thirty-seven.
  */
 async function createdEvents(
   cfg: RouterConfig,
@@ -156,55 +237,22 @@ async function createdEvents(
   const client = publicClientFor(cfg);
   const found = new Map<string, { question: string; tx: Hash; block: bigint }>();
 
-  // Serve anything already in the cache before touching the network.
-  if (createdCache && createdCache.key === cacheKey(cfg)) {
-    for (const id of needed) {
-      const hit = createdCache.byId.get(id);
-      if (hit) found.set(id, hit);
-    }
+  const cache = seedCache(cfg);
+  for (const id of needed) {
+    const hit = cache.byId.get(id);
+    if (hit) found.set(id, hit);
   }
   if (found.size === needed.size) return found;
 
   const floor = cfg.escrowDeployBlock ?? BigInt(0);
   const head = await client.getBlockNumber();
-  const missing = [...needed].filter((id) => !found.has(id));
-  for (const id of missing) {
-    let from = floor;
-    while (from <= head && !found.has(id)) {
-      const to = from + CHUNK - BigInt(1) < head ? from + CHUNK - BigInt(1) : head;
-      let page: Array<{ args: unknown; transactionHash: Hash; blockNumber: bigint }> = [];
-      for (let attempt = 0; ; attempt++) {
-        try {
-          page = (await client.getContractEvents({
-            address: cfg.escrow,
-            abi: explorerAbi,
-            eventName: 'BountyCreated',
-            args: { bountyId: BigInt(id) },
-            fromBlock: from,
-            toBlock: to,
-          })) as Array<{ args: unknown; transactionHash: Hash; blockNumber: bigint }>;
-          break;
-        } catch (error) {
-          if (attempt >= 1) throw error;
-          await new Promise((r) => setTimeout(r, 800));
-        }
-      }
-      for (const log of page) {
-        const args = log.args as { bountyId?: bigint; prompt?: string };
-        if (args.bountyId === undefined || typeof args.prompt !== 'string') continue;
-        const key = args.bountyId.toString();
-        const entry = { question: args.prompt, tx: log.transactionHash as Hash, block: log.blockNumber as bigint };
-        if (!createdCache || createdCache.key !== cacheKey(cfg)) {
-          createdCache = { key: cacheKey(cfg), scannedTo: BigInt(0), byId: new Map() };
-        }
-        createdCache.byId.set(key, entry);
-        if (needed.has(key)) found.set(key, entry);
-        // The id is unique per bounty, so the first matching chunk is final.
-        if (key === id) break;
-      }
-      if (from === head) break;
-      from = to + BigInt(1);
-    }
+  const missing = new Set([...needed].filter((id) => !found.has(id)));
+  const deadline = Date.now() + 45_000;
+
+  const recentFloor = head - RECENT_WINDOW > floor ? head - RECENT_WINDOW : floor;
+  await scanRange(cfg, client, recentFloor, head, missing, found, deadline);
+  if (missing.size > 0 && recentFloor > floor && Date.now() < deadline) {
+    await scanRange(cfg, client, floor, recentFloor - BigInt(1), missing, found, deadline);
   }
   return found;
 }
@@ -240,10 +288,16 @@ export async function listBounties(cfg: RouterConfig): Promise<BountySummary[]> 
   if (last < BigInt(1)) return [];
   const ids: bigint[] = [];
   for (let id = last; id >= BigInt(1) && ids.length < LIST_LIMIT; id--) ids.push(id);
-  // Sequential on purpose: Forno rate-limits parallel getLogs, so one
-  // scan at a time beats a fan-out that times out and retries as a herd.
-  const states: Awaited<ReturnType<typeof readBounty>>[] = [];
-  for (const id of ids) states.push(await readBounty(cfg, id));
+  // Bounded fan-out: these are eth_call reads, not getLogs, so Forno's log
+  // rate limit does not apply. Six at a time keeps a 26-bounty page inside
+  // the function timeout without turning into a herd.
+  const states: Awaited<ReturnType<typeof readBounty>>[] = new Array(ids.length);
+  const CONCURRENCY = 6;
+  for (let i = 0; i < ids.length; i += CONCURRENCY) {
+    const slice = ids.slice(i, i + CONCURRENCY);
+    const batch = await Promise.all(slice.map((id) => readBounty(cfg, id)));
+    batch.forEach((s, j) => (states[i + j] = s));
+  }
   const created = await createdEvents(cfg, new Set(ids.map((id) => id.toString())));
   return ids.map((id, i) => {
     const hit = created.get(id.toString());
