@@ -33,7 +33,8 @@ curl "https://verity-black-gamma.vercel.app/api/ask?q=What+is+maize+price+in+Kis
 ```
 
 `/api/bounties` and `/api/balance` read Celo mainnet over RPC, so a cold
-function can take a few seconds; retry once if the first call times out.
+function takes up to ~10s and a warm one ~2s; retry once if the first call
+times out.
 
 ## What was built during the hackathon (20 Nov to 7 Dec 2026)
 
